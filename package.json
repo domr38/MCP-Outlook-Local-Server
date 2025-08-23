@@ -1,0 +1,22 @@
+{
+  "name": "mcp",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node mcp-outlook-local.js",
+    "bridge": "node mcp-outlook-http-bridge.js",
+    "wsl-client": "node mcp-outlook-wsl-client.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.17.4",
+    "winax": "^3.6.2",
+    "express": "^4.18.2",
+    "cors": "^2.8.5"
+  }
+}
