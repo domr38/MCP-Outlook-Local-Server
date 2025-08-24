@@ -29,7 +29,7 @@ let restartAttempts = 0;
 let isShuttingDown = false;
 
 // Démarrer le serveur MCP avec gestion d'erreurs améliorée
-function startMCPServer() {
+function startMCPServer(debugMode = false) {
     const scriptPath = path.join(__dirname, 'mcp-outlook-local.js');
     
     // Vérifier que le script existe
@@ -40,8 +40,16 @@ function startMCPServer() {
 
     console.log(`[HTTP Bridge] 🚀 Démarrage du serveur MCP...`);
     console.log(`[HTTP Bridge] Script: ${scriptPath}`);
+    if (debugMode) {
+        console.log(`[HTTP Bridge] 🔍 Mode DEBUG activé`);
+    }
     
-    mcpProcess = spawn('node', [scriptPath], {
+    const args = [scriptPath];
+    if (debugMode) {
+        args.push('--debug');
+    }
+    
+    mcpProcess = spawn('node', args, {
         stdio: ['pipe', 'pipe', 'pipe'],
         env: { ...process.env }
     });
@@ -328,7 +336,9 @@ app.listen(PORT, '0.0.0.0', () => {
     console.log(`  POST http://localhost:${PORT}/tools/{toolName}`);
     
     // Démarrer le serveur MCP au lancement
-    startMCPServer();
+    // Vérifier si l'argument --debug est passé
+    const debugMode = process.argv.includes('--debug');
+    startMCPServer(debugMode);
 });
 
 // Gestion gracieuse de l'arrêt

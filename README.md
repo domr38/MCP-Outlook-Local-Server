@@ -140,30 +140,42 @@ Une fois installé, vous pouvez utiliser un langage naturel avec Claude :
 | 💬 **Vous dites** | 🤖 **Claude fait** |
 |-------------------|-------------------|
 | "Quel est le dernier email outlook reçu ?" | Affiche le dernier email avec expéditeur, objet, date |
-| "Montre-moi mes 5 derniers emails" | Liste les 5 derniers emails de votre boîte |  
-| "Cherche les emails de Google dans ma boîte" | Recherche et affiche tous les emails contenant "Google" |
-| "Envoie un email à john@company.com avec comme objet 'Réunion demain'" | Prépare et envoie l'email via Outlook |
-| "Mes réunions de demain" | Affiche votre planning de demain |
-| "Crée une réunion à 14h avec l'équipe" | Crée un événement dans votre calendrier |
+| "Montre-moi mes emails non lus" | Liste uniquement les emails non lus |
+| "Mes emails pro non lus" | Emails non lus du profil professionnel spécifiquement |
+| "Cherche les emails de Pierre dans ma boîte" | Filtre par expéditeur spécifique |
+| "Envoie un email depuis mon compte pro" | Envoie via un profil Outlook spécifique |
+| "Mes réunions de demain sur le calendrier entreprise" | Planning depuis un profil spécifique |
 
 ## 🔧 Outils techniques disponibles
 
 <details>
-<summary>📨 <strong>list_emails</strong> - Lister les emails</summary>
+<summary>📨 <strong>list_emails</strong> - Lister les emails avec filtres avancés</summary>
 
-**Usage naturel :** `"Montre-moi mes derniers emails"`, `"Cherche les emails de Pierre"`
+**Usage naturel :** `"Montre-moi mes emails non lus"`, `"Cherche les emails de Pierre"`, `"Mes emails non lus"`
 
 **Paramètres techniques :**
 - `folder` : `"inbox"` | `"sent"` | `"drafts"` (défaut: inbox)
 - `top` : nombre d'emails (défaut: 20, max: 200)  
-- `query` : filtre de recherche (optionnel)
+- `query` : filtre de recherche global (optionnel)
+- `profile` : nom du profil Outlook à utiliser (optionnel)
+- `unreadOnly` : `true` pour emails non lus uniquement (défaut: false)
+- `fromSender` : filtrer par expéditeur spécifique (optionnel)
 
-**Exemple JSON :**
+**Exemples JSON :**
 ```json
 {
   "folder": "inbox",
   "top": 10,
-  "query": "rapport"
+  "unreadOnly": true
+}
+```
+
+```json
+{
+  "folder": "inbox",
+  "profile": "mon-profil@entreprise.com",
+  "fromSender": "manager@entreprise.com",
+  "top": 5
 }
 ```
 </details>
@@ -181,6 +193,7 @@ Une fois installé, vous pouvez utiliser un langage naturel avec Claude :
 - `html` : format HTML (défaut: false)
 - `attachments` : fichiers à joindre
 - `draft` : sauver en brouillon (défaut: false)
+- `profile` : nom du profil Outlook à utiliser (optionnel)
 
 **Exemple JSON :**
 ```json
@@ -202,6 +215,7 @@ Une fois installé, vous pouvez utiliser un langage naturel avec Claude :
 - `start` : date début ISO (requis)
 - `end` : date fin ISO (requis)  
 - `top` : nombre max d'événements (défaut: 50)
+- `profile` : nom du profil Outlook à utiliser (optionnel)
 
 **Exemple JSON :**
 ```json
@@ -224,6 +238,7 @@ Une fois installé, vous pouvez utiliser un langage naturel avec Claude :
 - `body` : description
 - `requiredAttendees` : participants
 - `asMeeting` : envoyer invitations (défaut: true)
+- `profile` : nom du profil Outlook à utiliser (optionnel)
 
 **Exemple JSON :**
 ```json

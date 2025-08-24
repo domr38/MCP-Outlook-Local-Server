@@ -12,6 +12,11 @@ Ce projet utilise un serveur MCP Outlook pour accéder aux emails via COM automa
 npm run bridge
 ```
 
+**Pour le mode DEBUG avec outils de diagnostic :**
+```bash
+npm run bridge:debug
+```
+
 Le bridge devrait afficher :
 ```
 [HTTP Bridge] Serveur démarré sur le port 3001
@@ -28,17 +33,20 @@ Le client WSL (`mcp-outlook-wsl-client.js`) se connecte automatiquement au bridg
 ## 📧 Outils MCP Outlook disponibles
 
 ### `list_emails`
-**Description :** Récupère les emails d'un dossier Outlook  
+**Description :** Récupère les emails d'un dossier Outlook avec filtres avancés  
 **Paramètres :**
 - `folder` : `"inbox"` | `"sent"` | `"drafts"` (défaut: "inbox")  
 - `top` : nombre d'emails à récupérer (défaut: 20, max: 200)
 - `query` : filtre optionnel sur l'objet/expéditeur (case-insensitive)
+- `profile` : nom du profil Outlook (ex: "compte.pro@entreprise.com")
+- `unreadOnly` : `true` pour ne récupérer que les emails non lus (défaut: false)
+- `fromSender` : filtrer par expéditeur spécifique (email ou nom)
 
 **Exemples d'usage :**
 - Dernier email : `{"folder": "inbox", "top": 1}`
-- 10 derniers emails : `{"folder": "inbox", "top": 10}`
-- Emails envoyés : `{"folder": "sent", "top": 5}`
-- Recherche : `{"folder": "inbox", "query": "Google Cloud", "top": 5}`
+- Emails pro non lus : `{"folder": "inbox", "profile": "compte.pro@entreprise.com", "unreadOnly": true}`
+- Emails de Google : `{"folder": "inbox", "fromSender": "google.com", "top": 10}`
+- Recherche dans profil spécifique : `{"folder": "inbox", "profile": "compte.pro@entreprise.com", "query": "réunion"}`
 
 ### `send_email`
 **Description :** Envoie un email via Outlook  
@@ -53,6 +61,7 @@ Le client WSL (`mcp-outlook-wsl-client.js`) se connecte automatiquement au bridg
 - `bcc` : destinataires en copie cachée
 - `attachments` : array de chemins absolus vers les fichiers
 - `draft` : `true` pour sauver en brouillon (défaut: `false`)
+- `profile` : nom du profil Outlook à utiliser
 
 **Exemple :**
 ```json
@@ -72,6 +81,7 @@ Le client WSL (`mcp-outlook-wsl-client.js`) se connecte automatiquement au bridg
 
 **Paramètres optionnels :**
 - `top` : nombre max d'événements (défaut: 50, max: 500)
+- `profile` : nom du profil Outlook à utiliser
 
 ### `create_event`
 **Description :** Crée un événement/meeting dans le calendrier  
@@ -85,17 +95,57 @@ Le client WSL (`mcp-outlook-wsl-client.js`) se connecte automatiquement au bridg
 - `body` : description/notes
 - `requiredAttendees` : array d'emails des participants
 - `asMeeting` : `true` pour créer une réunion avec invitations (défaut: `true`)
+- `profile` : nom du profil Outlook à utiliser
+
+## 🔍 Outils de diagnostic
+
+Ces outils sont maintenant toujours disponibles pour diagnostiquer les problèmes de configuration Outlook :
+
+### `list_accounts`
+**Description :** Liste tous les comptes/stores Outlook configurés  
+**Paramètres :** Aucun  
+**Usage :** Permet d'identifier tous les profils/comptes disponibles
+
+### `list_folders`  
+**Description :** Liste tous les dossiers Outlook avec le nombre d'emails non lus  
+**Paramètres optionnels :**
+- `profile` : nom du profil Outlook à analyser
+
+**Usage :** Affiche l'arborescence complète des dossiers et aide à identifier où se trouvent les emails non lus
+
+### `scan_unread_emails`
+**Description :** Scanne récursivement tous les dossiers pour trouver les emails non lus  
+**Paramètres optionnels :**
+- `profile` : nom du profil Outlook à analyser
+- `maxResults` : nombre maximum d'emails non lus à retourner (défaut: 50)
+
+**Usage :** Recherche exhaustive de tous les emails non lus dans toute l'arborescence Outlook
+
+### `list_emails_by_path`
+**Description :** Liste les emails d'un dossier spécifique via son chemin complet  
+**Paramètres requis :**
+- `folderPath` : chemin complet du dossier (ex: "user@email.com/Boîte de réception")
+
+**Paramètres optionnels :**
+- `top` : nombre d'emails à récupérer (défaut: 20, max: 200)
+- `unreadOnly` : `true` pour les emails non lus uniquement
+- `sortOrder` : "newest_first" ou "oldest_first"
+- `profile` : nom du profil Outlook
 
 ## 🎯 Mappings des requêtes courantes
 
 | Requête utilisateur | Outil MCP | Paramètres |
 |---------------------|-----------|------------|
 | "Quel est le dernier email outlook reçu ?" | `list_emails` | `{"folder": "inbox", "top": 1}` |
-| "Montre-moi les 5 derniers emails" | `list_emails` | `{"folder": "inbox", "top": 5}` |
-| "Cherche les emails de Google dans ma boîte" | `list_emails` | `{"folder": "inbox", "query": "Google", "top": 10}` |
-| "Envoie un email à john@company.com" | `send_email` | `{"to": "john@company.com", "subject": "...", "body": "..."}` |
-| "Mes réunions de demain" | `list_events` | Utiliser dates ISO pour demain |
-| "Crée une réunion à 14h" | `create_event` | Avec start/end en ISO + participants |
+| "Montre-moi mes emails non lus" | `list_emails` | `{"folder": "inbox", "unreadOnly": true}` |
+| "Emails pro non lus" | `list_emails` | `{"folder": "inbox", "profile": "compte.pro@entreprise.com", "unreadOnly": true}` |
+| "Cherche les emails de Pierre" | `list_emails` | `{"folder": "inbox", "fromSender": "Pierre", "top": 10}` |
+| "Envoie un email depuis mon compte pro" | `send_email` | `{"to": "...", "subject": "...", "profile": "compte.pro@entreprise.com"}` |
+| "Mes réunions de demain sur calendrier pro" | `list_events` | Dates ISO + `{"profile": "compte.pro@entreprise.com"}` |
+| "Liste tous mes comptes Outlook" | `list_accounts` | `{}` |
+| "Montre-moi tous les dossiers avec des emails non lus" | `list_folders` | `{}` |
+| "Scanne tous mes emails non lus dans tous les dossiers" | `scan_unread_emails` | `{}` |
+| "Liste les emails du dossier spécifique X" | `list_emails_by_path` | `{"folderPath": "chemin/vers/dossier"}` |
 
 ## 🔍 Détection automatique des problèmes
 

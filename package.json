@@ -6,7 +6,9 @@
   "type": "module",
   "scripts": {
     "start": "node mcp-outlook-local.js",
+    "start:debug": "node mcp-outlook-local.js --debug",
     "bridge": "node mcp-outlook-http-bridge.js",
+    "bridge:debug": "node mcp-outlook-http-bridge.js --debug",
     "wsl-client": "node mcp-outlook-wsl-client.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },

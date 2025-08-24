@@ -54,10 +54,21 @@ const FOLDERS = {
   calendar: 9,
 };
 
-function getOutlookNamespace() {
+function getOutlookNamespace(profileName = null) {
   try {
     const outlookApp = new winax.Object("Outlook.Application");
     const mapi = outlookApp.GetNamespace("MAPI");
+    
+    // Si un profil spécifique est demandé, essayer de le sélectionner
+    if (profileName) {
+      try {
+        // Logon avec un profil spécifique
+        mapi.Logon(profileName);
+      } catch (profileErr) {
+        console.error(`[MCP Outlook] Attention: Impossible de sélectionner le profil '${profileName}', utilisation du profil par défaut`);
+      }
+    }
+    
     return { outlookApp, mapi };
   } catch (err) {
     throw new Error(
@@ -78,7 +89,13 @@ function buildDateFilter(startISO, endISO, fieldName = "[Start]") {
 
 (async () => {
   try {
+    // Vérifier si le mode debug est activé
+    const debugMode = process.argv.includes('--debug');
+    
     console.error("[MCP Outlook] Démarrage du serveur MCP...");
+    if (debugMode) {
+      console.error("[MCP Outlook] Mode DEBUG activé - outils de diagnostic disponibles");
+    }
 
     // Lazy import pour winax
     try {
@@ -103,11 +120,10 @@ function buildDateFilter(startISO, endISO, fieldName = "[Start]") {
 
     // Handler pour lister les outils
     server.setRequestHandler(ListToolsRequestSchema, async () => {
-      return {
-        tools: [
+      const baseTools = [
           {
             name: "list_emails",
-            description: "List emails from a local Outlook folder. Supports inbox/sent/drafts. Returns basic fields.",
+            description: "List emails from a local Outlook folder. Supports inbox/sent/drafts with filtering options.",
             inputSchema: {
               type: "object",
               properties: {
@@ -120,6 +136,19 @@ function buildDateFilter(startISO, endISO, fieldName = "[Start]") {
                 query: {
                   type: "string",
                   description: "Optional substring filter applied to Subject or SenderName (case-insensitive)",
+                },
+                profile: {
+                  type: "string",
+                  description: "Outlook profile name (e.g., 'user@email.com'). If not specified, uses default profile.",
+                },
+                unreadOnly: {
+                  type: "boolean",
+                  description: "If true, returns only unread emails",
+                  default: false,
+                },
+                fromSender: {
+                  type: "string",
+                  description: "Filter emails from specific sender (email address or name)",
                 },
               },
               required: [],
@@ -148,6 +177,10 @@ function buildDateFilter(startISO, endISO, fieldName = "[Start]") {
                   description: "If true, save to Drafts instead of sending",
                   default: false,
                 },
+                profile: {
+                  type: "string",
+                  description: "Outlook profile name to send from. If not specified, uses default profile.",
+                },
               },
               required: ["to", "subject"],
             },
@@ -161,6 +194,10 @@ function buildDateFilter(startISO, endISO, fieldName = "[Start]") {
                 start: { type: "string", description: "ISO date/time" },
                 end: { type: "string", description: "ISO date/time" },
                 top: { type: "number", minimum: 1, maximum: 500, default: 50 },
+                profile: {
+                  type: "string",
+                  description: "Outlook profile name. If not specified, uses default profile.",
+                },
               },
               required: ["start", "end"],
             },
@@ -187,11 +224,101 @@ function buildDateFilter(startISO, endISO, fieldName = "[Start]") {
                   description: "If true, marks as a meeting with attendees",
                   default: true,
                 },
+                profile: {
+                  type: "string",
+                  description: "Outlook profile name. If not specified, uses default profile.",
+                },
               },
               required: ["subject", "start", "end"],
             },
           },
-        ],
+        ];
+
+      // Ajouter les outils de diagnostic si en mode debug
+      if (debugMode) {
+        baseTools.push(
+        {
+          name: "list_accounts",
+          description: "List all Outlook accounts/stores configured",
+          inputSchema: {
+            type: "object",
+            properties: {},
+            required: [],
+          },
+        },
+        {
+          name: "list_folders",
+          description: "List all folders in Outlook with unread count",
+          inputSchema: {
+            type: "object", 
+            properties: {
+              profile: {
+                type: "string",
+                description: "Outlook profile/account name (optional)"
+              }
+            },
+            required: [],
+          },
+        },
+        {
+          name: "scan_unread_emails",
+          description: "Scan all folders for unread emails",
+            inputSchema: {
+              type: "object",
+              properties: {
+                profile: {
+                  type: "string",
+                  description: "Outlook profile/account name (optional)"
+                },
+                maxResults: {
+                  type: "number",
+                  description: "Maximum number of unread emails to return",
+                  default: 50
+                }
+              },
+              required: [],
+            },
+          },
+          {
+            name: "list_emails_by_path",
+            description: "List emails from a specific folder path",
+            inputSchema: {
+              type: "object",
+              properties: {
+                folderPath: {
+                  type: "string",
+                  description: "Full folder path (e.g., 'user@email.com/Boîte de réception')"
+                },
+                top: { 
+                  type: "number", 
+                  minimum: 1, 
+                  maximum: 200, 
+                  default: 20 
+                },
+                unreadOnly: {
+                  type: "boolean",
+                  description: "If true, returns only unread emails",
+                  default: false
+                },
+                sortOrder: {
+                  type: "string",
+                  enum: ["newest_first", "oldest_first"],
+                  description: "Sort order: 'newest_first' (default) or 'oldest_first'",
+                  default: "newest_first"
+                },
+                profile: {
+                  type: "string",
+                  description: "Outlook profile/account name (optional)"
+                }
+              },
+              required: ["folderPath"],
+            },
+          }
+        );
+      }
+
+      return {
+        tools: baseTools,
       };
     });
 
@@ -200,8 +327,8 @@ function buildDateFilter(startISO, endISO, fieldName = "[Start]") {
       const { name, arguments: args } = request.params;
       
       if (name === "list_emails") {
-        const { folder = "inbox", top = 20, query } = args;
-        const { mapi } = getOutlookNamespace();
+        const { folder = "inbox", top = 20, query, profile, unreadOnly = false, fromSender } = args;
+        const { mapi } = getOutlookNamespace(profile);
         const fId = FOLDERS[folder] ?? FOLDERS.inbox;
         const olFolder = mapi.GetDefaultFolder(fId);
         const items = olFolder.Items;
@@ -213,11 +340,12 @@ function buildDateFilter(startISO, endISO, fieldName = "[Start]") {
 
         const max = Math.min(Number(top) || 20, 200);
         const q = query ? String(query).toLowerCase() : null;
+        const fromSenderFilter = fromSender ? String(fromSender).toLowerCase() : null;
         const results = [];
 
         // Items is 1-based in COM; iterate from 1..count
         const count = items.Count;
-        for (let i = count; i >= Math.max(1, count - max * 5); i--) {
+        for (let i = count; i >= Math.max(1, count - max * 10); i--) {
           if (results.length >= max) break;
           try {
             const mail = items.Item(i);
@@ -225,11 +353,21 @@ function buildDateFilter(startISO, endISO, fieldName = "[Start]") {
             const cls = toStringSafe(mail.MessageClass);
             if (!cls.startsWith("IPM.Note")) continue;
 
+            // Filtre emails non lus
+            if (unreadOnly && mail.UnRead !== true) continue;
+
             const subject = toStringSafe(mail.Subject);
             const sender = toStringSafe(mail.SenderName || mail.Sender?.Name);
             const fromAddr = toStringSafe(mail.SenderEmailAddress || mail.Sender?.Address);
             const received = toStringSafe(mail.ReceivedTime);
 
+            // Filtre par expéditeur spécifique
+            if (fromSenderFilter) {
+              const senderText = (sender + "\n" + fromAddr).toLowerCase();
+              if (!senderText.includes(fromSenderFilter)) continue;
+            }
+
+            // Filtre par query générale
             if (q) {
               const hay = (subject + "\n" + sender + "\n" + fromAddr).toLowerCase();
               if (!hay.includes(q)) continue;
@@ -245,25 +383,37 @@ function buildDateFilter(startISO, endISO, fieldName = "[Start]") {
               hasAttachments: Boolean(mail.Attachments?.Count > 0),
               entryId: toStringSafe(mail.EntryID),
               bodyPreview: toStringSafe(mail.Body).slice(0, 280),
+              isUnread: Boolean(mail.UnRead),
             });
           } catch (_) {
             // skip any problematic items
           }
         }
 
+        const profileInfo = profile ? ` (profil: ${profile})` : " (profil par défaut)";
+        const filterInfo = [];
+        if (unreadOnly) filterInfo.push("non lus uniquement");
+        if (fromSender) filterInfo.push(`de: ${fromSender}`);
+        if (query) filterInfo.push(`recherche: ${query}`);
+        const filterText = filterInfo.length > 0 ? ` - Filtres: ${filterInfo.join(", ")}` : "";
+
         return {
           content: [
             {
-              type: "json",
-              json: { folder, count: results.length, items: results },
+              type: "text",
+              text: JSON.stringify({ 
+                folder: folder + profileInfo + filterText, 
+                count: results.length, 
+                items: results 
+              }, null, 2),
             },
           ],
         };
       }
       
       if (name === "send_email") {
-        const { to, cc, bcc, subject, body = "", html = false, attachments = [], draft = false } = args;
-        const { outlookApp } = getOutlookNamespace();
+        const { to, cc, bcc, subject, body = "", html = false, attachments = [], draft = false, profile } = args;
+        const { outlookApp } = getOutlookNamespace(profile);
         const mail = outlookApp.CreateItem(0); // olMailItem
 
         if (to) mail.To = to;
@@ -291,8 +441,8 @@ function buildDateFilter(startISO, endISO, fieldName = "[Start]") {
       }
       
       if (name === "list_events") {
-        const { start, end, top = 50 } = args;
-        const { mapi } = getOutlookNamespace();
+        const { start, end, top = 50, profile } = args;
+        const { mapi } = getOutlookNamespace(profile);
         const cal = mapi.GetDefaultFolder(FOLDERS.calendar);
         const items = cal.Items;
 
@@ -334,16 +484,16 @@ function buildDateFilter(startISO, endISO, fieldName = "[Start]") {
         return {
           content: [
             {
-              type: "json",
-              json: { start, end, count: results.length, items: results },
+              type: "text",
+              text: JSON.stringify({ start, end, count: results.length, items: results }, null, 2),
             },
           ],
         };
       }
       
       if (name === "create_event") {
-        const { subject, start, end, location = "", body = "", requiredAttendees = [], asMeeting = true } = args;
-        const { outlookApp } = getOutlookNamespace();
+        const { subject, start, end, location = "", body = "", requiredAttendees = [], asMeeting = true, profile } = args;
+        const { outlookApp } = getOutlookNamespace(profile);
         const appt = outlookApp.CreateItem(1); // olAppointmentItem
 
         appt.Subject = subject;
@@ -368,6 +518,360 @@ function buildDateFilter(startISO, endISO, fieldName = "[Start]") {
           return { content: [{ type: "text", text: "Meeting created and invitations sent." }] };
         } else {
           return { content: [{ type: "text", text: "Appointment created in calendar." }] };
+        }
+      }
+      
+      // Outils de diagnostic (mode debug uniquement)
+      if (debugMode) {
+        if (name === "list_accounts") {
+          try {
+            const { mapi } = getOutlookNamespace();
+            const stores = mapi.Stores;
+            const accounts = [];
+            
+            const count = stores.Count;
+            for (let i = 1; i <= count; i++) {
+              try {
+                const store = stores.Item(i);
+                accounts.push({
+                  displayName: toStringSafe(store.DisplayName),
+                  filePath: toStringSafe(store.FilePath),
+                  storeId: toStringSafe(store.StoreID),
+                  isOpen: Boolean(store.IsOpen),
+                  exchangeStoreType: store.ExchangeStoreType || 0
+                });
+              } catch (e) {
+                console.error(`[DEBUG] Erreur store ${i}:`, e.message);
+              }
+            }
+
+            return {
+              content: [{ 
+                type: "text", 
+                text: JSON.stringify({ accounts, count: accounts.length }, null, 2) 
+              }]
+            };
+          } catch (err) {
+            return {
+              content: [{ 
+                type: "text", 
+                text: `Erreur lors de la récupération des comptes: ${err.message}` 
+              }]
+            };
+          }
+        }
+
+        if (name === "list_folders") {
+          try {
+            const { profile } = args;
+            const { mapi } = getOutlookNamespace(profile);
+            
+            // Fonction récursive pour lister tous les dossiers
+            function getFoldersRecursively(parentFolder, path = "") {
+              const folders = [];
+              try {
+                const subFolders = parentFolder.Folders;
+                const count = subFolders.Count;
+                
+                for (let i = 1; i <= count; i++) {
+                  try {
+                    const folder = subFolders.Item(i);
+                    const folderName = toStringSafe(folder.Name);
+                    const fullPath = path ? `${path}/${folderName}` : folderName;
+                    const itemCount = folder.Items?.Count || 0;
+                    const unreadCount = folder.UnReadItemCount || 0;
+                    
+                    folders.push({
+                      name: folderName,
+                      path: fullPath,
+                      totalItems: itemCount,
+                      unreadItems: unreadCount,
+                      defaultItemType: folder.DefaultItemType || 0,
+                      entryId: toStringSafe(folder.EntryID)
+                    });
+                    
+                    // Récursion pour les sous-dossiers
+                    const subSubFolders = getFoldersRecursively(folder, fullPath);
+                    folders.push(...subSubFolders);
+                    
+                  } catch (e) {
+                    console.error(`[DEBUG] Erreur folder ${i}:`, e.message);
+                  }
+                }
+              } catch (e) {
+                console.error(`[DEBUG] Erreur lors du parcours des dossiers:`, e.message);
+              }
+              return folders;
+            }
+            
+            // Commencer par le dossier racine de chaque store
+            const allFolders = [];
+            const stores = mapi.Stores;
+            const storeCount = stores.Count;
+            
+            for (let s = 1; s <= storeCount; s++) {
+              try {
+                const store = stores.Item(s);
+                const storeName = toStringSafe(store.DisplayName);
+                const rootFolder = store.GetRootFolder();
+                
+                const storeFolders = getFoldersRecursively(rootFolder, storeName);
+                allFolders.push(...storeFolders);
+              } catch (e) {
+                console.error(`[DEBUG] Erreur store ${s}:`, e.message);
+              }
+            }
+
+            return {
+              content: [{ 
+                type: "text", 
+                text: JSON.stringify({ 
+                  folders: allFolders, 
+                  totalFolders: allFolders.length,
+                  foldersWithUnread: allFolders.filter(f => f.unreadItems > 0)
+                }, null, 2) 
+              }]
+            };
+          } catch (err) {
+            return {
+              content: [{ 
+                type: "text", 
+                text: `Erreur lors de la récupération des dossiers: ${err.message}` 
+              }]
+            };
+          }
+        }
+
+        if (name === "scan_unread_emails") {
+          try {
+            const { profile, maxResults = 50 } = args;
+            const { mapi } = getOutlookNamespace(profile);
+            
+            const unreadEmails = [];
+            const stores = mapi.Stores;
+            const storeCount = stores.Count;
+            
+            for (let s = 1; s <= storeCount && unreadEmails.length < maxResults; s++) {
+              try {
+                const store = stores.Item(s);
+                const storeName = toStringSafe(store.DisplayName);
+                
+                // Fonction récursive pour scanner les dossiers
+                function scanFolderForUnread(folder, folderPath) {
+                  try {
+                    const items = folder.Items;
+                    const itemCount = items.Count;
+                    
+                    // Parcourir les items du dossier
+                    for (let i = itemCount; i >= 1 && unreadEmails.length < maxResults; i--) {
+                      try {
+                        const item = items.Item(i);
+                        if (item.UnRead === true) {
+                          unreadEmails.push({
+                            subject: toStringSafe(item.Subject),
+                            sender: toStringSafe(item.SenderName || item.Sender?.Name),
+                            from: toStringSafe(item.SenderEmailAddress || item.Sender?.Address),
+                            receivedTime: toStringSafe(item.ReceivedTime),
+                            folder: folderPath,
+                            store: storeName,
+                            bodyPreview: toStringSafe(item.Body).slice(0, 150),
+                            hasAttachments: Boolean(item.Attachments?.Count > 0)
+                          });
+                        }
+                      } catch (e) {
+                        // Skip problematic items
+                      }
+                    }
+                    
+                    // Parcourir les sous-dossiers
+                    const subFolders = folder.Folders;
+                    const subCount = subFolders.Count;
+                    for (let j = 1; j <= subCount && unreadEmails.length < maxResults; j++) {
+                      try {
+                        const subFolder = subFolders.Item(j);
+                        const subFolderName = toStringSafe(subFolder.Name);
+                        scanFolderForUnread(subFolder, `${folderPath}/${subFolderName}`);
+                      } catch (e) {
+                        // Skip problematic subfolders
+                      }
+                    }
+                  } catch (e) {
+                    console.error(`[DEBUG] Erreur scan folder ${folderPath}:`, e.message);
+                  }
+                }
+                
+                const rootFolder = store.GetRootFolder();
+                scanFolderForUnread(rootFolder, storeName);
+                
+              } catch (e) {
+                console.error(`[DEBUG] Erreur scan store ${s}:`, e.message);
+              }
+            }
+
+            return {
+              content: [{ 
+                type: "text", 
+                text: JSON.stringify({ 
+                  unreadEmails,
+                  count: unreadEmails.length,
+                  profileUsed: profile || "profil par défaut"
+                }, null, 2) 
+              }]
+            };
+          } catch (err) {
+            return {
+              content: [{ 
+                type: "text", 
+                text: `Erreur lors du scan des emails non lus: ${err.message}` 
+              }]
+            };
+          }
+        }
+
+        if (name === "list_emails_by_path") {
+          try {
+            const { folderPath, top = 20, unreadOnly = false, sortOrder = "newest_first", profile } = args;
+            const { mapi } = getOutlookNamespace(profile);
+            
+            // Fonction pour trouver un dossier par son chemin complet
+            function findFolderByPath(targetPath) {
+              const stores = mapi.Stores;
+              const storeCount = stores.Count;
+              
+              for (let s = 1; s <= storeCount; s++) {
+                try {
+                  const store = stores.Item(s);
+                  const storeName = toStringSafe(store.DisplayName);
+                  const rootFolder = store.GetRootFolder();
+                  
+                  // Si le chemin commence par ce store
+                  if (targetPath.startsWith(storeName)) {
+                    const remainingPath = targetPath.slice(storeName.length);
+                    if (remainingPath === "" || remainingPath === "/") {
+                      return rootFolder;
+                    }
+                    
+                    // Naviguer dans l'arborescence
+                    const pathParts = remainingPath.split('/').filter(part => part.length > 0);
+                    let currentFolder = rootFolder;
+                    
+                    for (const part of pathParts) {
+                      const subFolders = currentFolder.Folders;
+                      const subCount = subFolders.Count;
+                      let found = false;
+                      
+                      for (let f = 1; f <= subCount; f++) {
+                        try {
+                          const subFolder = subFolders.Item(f);
+                          if (toStringSafe(subFolder.Name) === part) {
+                            currentFolder = subFolder;
+                            found = true;
+                            break;
+                          }
+                        } catch (e) {
+                          // Skip problematic folders
+                        }
+                      }
+                      
+                      if (!found) {
+                        return null; // Folder not found
+                      }
+                    }
+                    
+                    return currentFolder;
+                  }
+                } catch (e) {
+                  console.error(`[DEBUG] Erreur store ${s}:`, e.message);
+                }
+              }
+              return null;
+            }
+            
+            const targetFolder = findFolderByPath(folderPath);
+            if (!targetFolder) {
+              return {
+                content: [{ 
+                  type: "text", 
+                  text: `Dossier non trouvé: ${folderPath}` 
+                }]
+              };
+            }
+            
+            const items = targetFolder.Items;
+            const max = Math.min(Number(top) || 20, 200);
+            const results = [];
+            
+            // Sort by ReceivedTime based on sortOrder parameter
+            try {
+              const descending = sortOrder === "newest_first";
+              items.Sort("[ReceivedTime]", descending);
+            } catch (_) {}
+            
+            // Items is 1-based in COM
+            const count = items.Count;
+            
+            let startIndex, endIndex, increment;
+            startIndex = 1;
+            endIndex = Math.min(count, max * 5);
+            increment = 1;
+            
+            for (let i = startIndex; (increment > 0 ? i <= endIndex : i >= endIndex); i += increment) {
+              if (results.length >= max) break;
+              try {
+                const mail = items.Item(i);
+                // Filter by MessageClass to avoid meeting items
+                const cls = toStringSafe(mail.MessageClass);
+                if (!cls.startsWith("IPM.Note")) continue;
+
+                // Filter unread emails
+                if (unreadOnly && mail.UnRead !== true) continue;
+
+                const subject = toStringSafe(mail.Subject);
+                const sender = toStringSafe(mail.SenderName || mail.Sender?.Name);
+                const fromAddr = toStringSafe(mail.SenderEmailAddress || mail.Sender?.Address);
+                const received = toStringSafe(mail.ReceivedTime);
+
+                results.push({
+                  subject,
+                  sender,
+                  from: fromAddr,
+                  receivedTime: received,
+                  to: toStringSafe(mail.To),
+                  cc: toStringSafe(mail.CC),
+                  hasAttachments: Boolean(mail.Attachments?.Count > 0),
+                  entryId: toStringSafe(mail.EntryID),
+                  bodyPreview: toStringSafe(mail.Body).slice(0, 280),
+                  isUnread: Boolean(mail.UnRead),
+                });
+              } catch (_) {
+                // skip any problematic items
+              }
+            }
+
+            const filterInfo = [];
+            if (unreadOnly) filterInfo.push("non lus uniquement");
+            const filterText = filterInfo.length > 0 ? ` - Filtres: ${filterInfo.join(", ")}` : "";
+
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({ 
+                    folder: folderPath + filterText, 
+                    count: results.length, 
+                    items: results 
+                  }, null, 2),
+                },
+              ],
+            };
+          } catch (err) {
+            return {
+              content: [{ 
+                type: "text", 
+                text: `Erreur lors de la récupération des emails par chemin: ${err.message}` 
+              }]
+            };
+          }
         }
       }
       
