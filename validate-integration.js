@@ -5,7 +5,7 @@
  * Simule une requête "Quel est le dernier email outlook reçu ?" et valide la réponse
  */
 
-const BRIDGE_URL = 'http://172.30.48.1:3001';
+const BRIDGE_URL = process.env.BRIDGE_URL || 'http://172.30.48.1:3001';
 
 // Simulation d'une requête utilisateur typique
 const USER_QUERIES = [
@@ -53,7 +53,15 @@ async function validateQuery(queryData) {
     }
     
     if (result.result && result.result.content) {
-        const emails = result.result.content[0]?.json?.items || [];
+        let payload = null;
+        try { payload = JSON.parse(result.result.content[0]?.text ?? 'null'); } catch { payload = null; }
+
+        if (!payload || payload.error) {
+            console.log(`   ❌ ${payload?.error?.code || 'reponse inattendue'} : ${payload?.error?.message || ''}`);
+            return false;
+        }
+
+        const emails = payload.items || [];
         console.log(`   ✅ Succès: ${emails.length} email(s) récupéré(s)`);
         
         if (emails.length > 0) {

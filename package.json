@@ -1,8 +1,8 @@
 {
-  "name": "mcp",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "name": "mcp-outlook-local-server",
+  "version": "0.2.0",
+  "description": "Serveur MCP exposant Outlook (bureau) via COM piloté en PowerShell — sans Azure, sans module natif",
+  "main": "mcp-outlook-local.js",
   "type": "module",
   "scripts": {
     "start": "node mcp-outlook-local.js",
@@ -10,14 +10,14 @@
     "bridge": "node mcp-outlook-http-bridge.js",
     "bridge:debug": "node mcp-outlook-http-bridge.js --debug",
     "wsl-client": "node mcp-outlook-wsl-client.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node test-outlook-ps.js",
+    "test:bridge": "node test-mcp.js"
   },
-  "keywords": [],
+  "keywords": ["mcp", "outlook", "com", "powershell"],
   "author": "",
   "license": "ISC",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.17.4",
-    "winax": "^3.6.2",
     "express": "^4.18.2",
     "cors": "^2.8.5"
   }

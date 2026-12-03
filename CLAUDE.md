@@ -4,6 +4,10 @@
 
 Ce projet utilise un serveur MCP Outlook pour accéder aux emails via COM automation Windows depuis WSL.
 
+La couche Outlook est en **PowerShell** : chaque opération lance un processus
+PowerShell éphémère qui pilote COM et renvoie une ligne JSON. Aucun module
+natif, donc `npm install` ne compile rien.
+
 ## 🚀 Démarrage rapide
 
 ### 1. Démarrer le bridge HTTP (requis)
@@ -12,10 +16,13 @@ Ce projet utilise un serveur MCP Outlook pour accéder aux emails via COM automa
 npm run bridge
 ```
 
-**Pour le mode DEBUG avec outils de diagnostic :**
+**Pour un journal détaillé des appels PowerShell :**
 ```bash
 npm run bridge:debug
 ```
+
+Les outils de diagnostic sont disponibles en permanence — `--debug` ne change
+que le niveau de journalisation.
 
 Le bridge devrait afficher :
 ```
@@ -38,7 +45,7 @@ Le client WSL (`mcp-outlook-wsl-client.js`) se connecte automatiquement au bridg
 - `folder` : `"inbox"` | `"sent"` | `"drafts"` (défaut: "inbox")  
 - `top` : nombre d'emails à récupérer (défaut: 20, max: 200)
 - `query` : filtre optionnel sur l'objet/expéditeur (case-insensitive)
-- `profile` : nom du profil Outlook (ex: "compte.pro@entreprise.com")
+- `profile` : compte Outlook — adresse SMTP (ex: "compte.pro@entreprise.com") ou nom affiché d'un store. Un profil inconnu renvoie l'erreur `PROFILE_NOT_FOUND` (pas de repli silencieux). Utiliser `list_accounts` pour connaître les valeurs valides.
 - `unreadOnly` : `true` pour ne récupérer que les emails non lus (défaut: false)
 - `fromSender` : filtrer par expéditeur spécifique (email ou nom)
 
@@ -74,7 +81,7 @@ Le client WSL (`mcp-outlook-wsl-client.js`) se connecte automatiquement au bridg
 ```
 
 ### `list_events`
-**Description :** Liste les événements du calendrier  
+**Description :** Liste les événements du calendrier. Les événements **à cheval** sur les bornes sont inclus (un rendez-vous commencé la veille et toujours en cours est retourné). Les récurrences sont développées.  
 **Paramètres requis :**
 - `start` : date de début (format ISO : "2024-08-23T00:00:00.000Z")
 - `end` : date de fin (format ISO : "2024-08-24T23:59:59.000Z")
@@ -99,12 +106,13 @@ Le client WSL (`mcp-outlook-wsl-client.js`) se connecte automatiquement au bridg
 
 ## 🔍 Outils de diagnostic
 
-Ces outils sont maintenant toujours disponibles pour diagnostiquer les problèmes de configuration Outlook :
+Toujours disponibles, quel que soit le mode de lancement :
 
 ### `list_accounts`
 **Description :** Liste tous les comptes/stores Outlook configurés  
 **Paramètres :** Aucun  
-**Usage :** Permet d'identifier tous les profils/comptes disponibles
+**Usage :** Permet d'identifier les valeurs acceptées par le paramètre `profile`  
+**Retour :** `accounts` (les stores : `displayName`, `filePath`, `storeId`…) et `outlookAccounts` (les comptes : `smtpAddress`, `displayName`, `deliveryStore`…)
 
 ### `list_folders`  
 **Description :** Liste tous les dossiers Outlook avec le nombre d'emails non lus  
@@ -164,15 +172,62 @@ mcp-outlook-wsl-client.js (WSL)
     ↓ (HTTP API: 172.30.48.1:3001)  
 mcp-outlook-http-bridge.js (Windows)
     ↓ (stdio MCP)
-mcp-outlook-local.js (Windows + COM automation)
+mcp-outlook-local.js (Windows) — schémas MCP + dispatch
+    ↓ (JSON sur stdin/stdout)
+src/outlook-ps.js — un processus PowerShell par opération
+    ↓ (spawn)
+powershell/outlook.ps1 — COM Outlook
     ↓ (COM)
 Microsoft Outlook (Windows)
 ```
 
 ### Fichiers du projet :
-- **`mcp-outlook-local.js`** : Serveur MCP utilisant COM automation (Windows uniquement)
+- **`mcp-outlook-local.js`** : Serveur MCP (schémas des outils + dispatch)
+- **`src/outlook-ps.js`** : Appel de PowerShell — file d'attente (un appel COM à la fois), timeouts, erreurs typées
+- **`powershell/outlook.ps1`** : Dispatcher `-Action`, contrat JSON stdin → stdout
+- **`powershell/lib/{common,mail,calendar,folders}.ps1`** : la logique COM
 - **`mcp-outlook-http-bridge.js`** : Bridge HTTP exposant le MCP local via API REST
 - **`mcp-outlook-wsl-client.js`** : Client MCP pour WSL communicant avec le bridge HTTP
+
+### Tester la couche Outlook sans MCP
+
+```powershell
+npm test
+```
+
+Ou une action isolée, à la main :
+
+```powershell
+'{"folder":"inbox","top":3}' | powershell.exe -NoProfile -File .\powershell\outlook.ps1 -Action list_emails
+```
+
+### Codes d'erreur retournés par les outils
+
+Un échec renvoie `isError: true` et un corps `{ "tool", "error": { "code", "message", "detail" } }` :
+
+| Code | Signification |
+|---|---|
+| `OUTLOOK_NOT_AVAILABLE` | Outlook non installé, fermé ou COM inaccessible |
+| `PROFILE_NOT_FOUND` | Le `profile` demandé ne correspond à aucun compte ni store (`detail` liste les valeurs valides) |
+| `FOLDER_NOT_FOUND` | Chemin de dossier introuvable (voir `list_folders`) |
+| `INVALID_ARGUMENT` | Paramètre manquant ou date non ISO 8601 |
+| `SEND_FAILED` | Outlook a refusé l'envoi ou les invitations |
+| `TIMEOUT` | Opération trop longue — Outlook attend peut-être une confirmation à l'écran |
+| `PS_NOT_FOUND` / `PS_HOST_ERROR` | PowerShell introuvable ou réponse illisible |
+| `COM_ERROR` | Erreur COM non classée |
+
+### Champs de diagnostic dans les réponses
+
+Les outils de lecture ajoutent, en plus des `items` :
+- `scanned` : nombre d'éléments réellement parcourus
+- `scanLimitReached` : `true` si la borne de sécurité (5000 éléments) a été atteinte — le résultat est alors partiel, et c'est dit explicitement
+- `filters.appliedByOutlook` : filtres délégués à Outlook via `Items.Restrict` (le reste est filtré côté script)
+- `profile` : compte effectivement utilisé
+
+### Variables d'environnement
+
+- `OUTLOOK_PS_EXE` : exécutable PowerShell (défaut `powershell.exe` ; `pwsh.exe` possible)
+- `OUTLOOK_PS_DEBUG` : journal détaillé des appels PowerShell
 
 ### Configuration réseau :
 - **Bridge URL :** `http://172.30.48.1:3001`
@@ -190,6 +245,14 @@ Microsoft Outlook (Windows)
 1. S'assurer qu'Outlook est ouvert et connecté
 2. Vérifier que le profil Outlook est configuré
 3. Redémarrer Outlook si nécessaire
+4. Tester la couche directement : `echo '{}' | powershell.exe -NoProfile -File .\powershell\outlook.ps1 -Action ping`
+
+### Note sur le format des dates des filtres calendrier
+Outlook attend, dans un filtre `Restrict`, le format de date **de la locale
+Windows** (ex. `26/11/2026 18:04` en fr-FR) et non un format US. Un format
+inadapté est accepté sans erreur mais renvoie des résultats faux ou vides.
+Le code tente la locale courante puis le format US invariant, et indique
+dans la réponse (`dateFormatUsed`) lequel a fonctionné.
 
 ### Client WSL ne se connecte pas
 1. Vérifier que le bridge HTTP fonctionne : `curl http://172.30.48.1:3001/status`
