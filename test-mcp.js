@@ -5,7 +5,9 @@
  * Teste tous les scénarios possibles
  */
 
-const BRIDGE_URL = 'http://172.30.48.1:3001';
+import { pathToFileURL } from 'node:url';
+
+const BRIDGE_URL = process.env.BRIDGE_URL || 'http://172.30.48.1:3001';
 
 async function makeRequest(endpoint, method = 'GET', body = null) {
     const options = {
@@ -26,6 +28,13 @@ async function makeRequest(endpoint, method = 'GET', body = null) {
     } catch (error) {
         return { success: false, error: error.message };
     }
+}
+
+// Les outils MCP renvoient leur charge utile dans content[0].text (JSON).
+function toolPayload(rpcResponse) {
+    const text = rpcResponse?.result?.content?.[0]?.text;
+    if (!text) return null;
+    try { return JSON.parse(text); } catch { return null; }
 }
 
 async function runTests() {
@@ -67,8 +76,9 @@ async function runTests() {
         top: 3
     });
     
-    if (emailsTest.success && emailsTest.data.result) {
-        const emails = emailsTest.data.result.content[0].json.items;
+    const emailsPayload = toolPayload(emailsTest.data);
+    if (emailsTest.success && emailsPayload && !emailsPayload.error) {
+        const emails = emailsPayload.items;
         console.log(`✅ ${emails.length} emails récupérés:`);
         emails.forEach((email, i) => {
             console.log(`   ${i+1}. De: ${email.sender}`);
@@ -90,8 +100,9 @@ async function runTests() {
         query: 'Google'
     });
     
-    if (searchTest.success && searchTest.data.result) {
-        const emails = searchTest.data.result.content[0].json.items;
+    const searchPayload = toolPayload(searchTest.data);
+    if (searchTest.success && searchPayload && !searchPayload.error) {
+        const emails = searchPayload.items;
         console.log(`✅ ${emails.length} emails trouvés avec le filtre "Google"`);
         emails.forEach((email, i) => {
             console.log(`   ${i+1}. ${email.subject.slice(0, 50)}...`);
@@ -109,8 +120,9 @@ async function runTests() {
         top: 2
     });
     
-    if (sentTest.success && sentTest.data.result) {
-        const emails = sentTest.data.result.content[0].json.items;
+    const sentPayload = toolPayload(sentTest.data);
+    if (sentTest.success && sentPayload && !sentPayload.error) {
+        const emails = sentPayload.items;
         console.log(`✅ ${emails.length} emails envoyés récupérés`);
         passed++;
     } else {
@@ -134,7 +146,10 @@ async function runTests() {
 }
 
 // Exécuter les tests si appelé directement
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Sous Windows, process.argv[1] est un chemin 'C:\...' : la comparaison
+// naive avec `file://${...}` ne correspondait jamais et les tests ne
+// demarraient pas.
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     runTests().then(success => {
         process.exit(success ? 0 : 1);
     }).catch(error => {

@@ -15,9 +15,13 @@ Un serveur MCP (Model Context Protocol) robuste qui connecte Claude à Microsoft
 ## 🚀 Installation Express (2 minutes)
 
 ### Prérequis
-- ✅ **Windows** avec Microsoft Outlook installé et configuré
+- ✅ **Windows** avec Microsoft Outlook (bureau) installé et configuré
 - ✅ **Node.js 18+** ([Télécharger](https://nodejs.org/))
+- ✅ **Windows PowerShell 5.1** (présent par défaut sur Windows 10/11)
 - ✅ **Claude Desktop** ou **Claude Code** installé
+
+> Aucun module natif : `npm install` ne compile rien, donc pas besoin de
+> Visual Studio Build Tools ni de recompilation à chaque version de Node.
 
 ### Option A : Claude Desktop (Windows) - Le plus simple
 
@@ -29,7 +33,7 @@ npm install
 
 # 2. Tester que ça fonctionne
 npm start
-# ✅ Vous devriez voir : "[MCP Outlook] Server is running over stdio (local, COM-based). Ready."
+# ✅ Vous devriez voir : "[MCP Outlook] Serveur prêt (stdio, COM via PowerShell)."
 ```
 
 **Configuration Claude Desktop :**
@@ -271,11 +275,31 @@ npm run bridge
 # ✅ Vous devez voir : "[HTTP Bridge] Serveur démarré sur le port 3001"
 ```
 
-### 🚨 "winax.Object is not a constructor"
+### 🚨 "PS_NOT_FOUND" / PowerShell introuvable
+```powershell
+# Vérifier que Windows PowerShell répond
+powershell.exe -NoProfile -Command "$PSVersionTable.PSVersion"
+# Pour forcer un autre hôte (PowerShell 7) :
+# définir la variable d'environnement OUTLOOK_PS_EXE=pwsh.exe
+```
+
+### 🚨 "PS_HOST_ERROR" / scripts bloqués par une stratégie
+Le serveur appelle déjà PowerShell avec `-ExecutionPolicy Bypass`. Si une GPO
+ou AppLocker bloque malgré tout l'exécution de scripts, testez à la main :
+```powershell
+echo '{}' | powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\powershell\outlook.ps1 -Action ping
+```
+
+### 🚨 "TIMEOUT"
+Outlook attend probablement une confirmation à l'écran (garde-fou de sécurité
+sur l'envoi programmatique). Passez au premier plan et validez la boîte de
+dialogue, puis relancez l'appel.
+
+### 🚨 "PROFILE_NOT_FOUND"
+Le paramètre `profile` n'accepte que des valeurs réelles :
 ```bash
-# Réinstaller les dépendances Windows
-npm install --force
-npm rebuild winax
+# Lister les comptes et stores disponibles
+echo '{}' | powershell.exe -NoProfile -File .\powershell\outlook.ps1 -Action list_accounts
 ```
 
 ### 🚨 "Unable to access Outlook via COM"
@@ -303,20 +327,35 @@ ip route show | grep default
 Claude Desktop/Code
     ↓ (MCP Protocol)
 mcp-outlook-wsl-client.js (WSL)
-    ↓ (HTTP: port 3001)  
+    ↓ (HTTP: port 3001)
 mcp-outlook-http-bridge.js (Windows)
-    ↓ (MCP Protocol)
-mcp-outlook-local.js (Windows)
+    ↓ (MCP Protocol, stdio)
+mcp-outlook-local.js (Windows) — schémas MCP + dispatch
+    ↓ (JSON sur stdin/stdout)
+src/outlook-ps.js — un processus PowerShell par opération
+    ↓ (spawn)
+powershell/outlook.ps1 (+ lib/) — COM Outlook
     ↓ (COM Automation)
 Microsoft Outlook (Windows)
 ```
 
+Chaque opération ouvre un processus PowerShell éphémère : il attache COM,
+émet une ligne JSON, puis meurt. Les références COM ne peuvent donc pas
+s'accumuler, et un plantage COM ne tue plus le serveur MCP.
+
 ### 📁 Fichiers du projet
-- **`mcp-outlook-local.js`** - Serveur MCP principal (COM Windows)
+- **`mcp-outlook-local.js`** - Serveur MCP (schémas des outils + dispatch)
+- **`src/outlook-ps.js`** - Appel de PowerShell : file d'attente, timeouts, erreurs typées
+- **`powershell/outlook.ps1`** - Dispatcher `-Action`, contrat JSON stdin/stdout
+- **`powershell/lib/common.ps1`** - I/O JSON, erreurs, résolution de profil, dates
+- **`powershell/lib/mail.ps1`** - Lecture et envoi de courriers
+- **`powershell/lib/calendar.ps1`** - Lecture et création d'événements
+- **`powershell/lib/folders.ps1`** - Comptes, stores, arborescence de dossiers
 - **`mcp-outlook-http-bridge.js`** - Bridge HTTP robuste avec auto-restart
 - **`mcp-outlook-wsl-client.js`** - Client MCP intelligent pour WSL
 - **`CLAUDE.md`** - Documentation détaillée pour Claude
-- **`test-mcp.js`** - Suite de tests automatisés
+- **`test-outlook-ps.js`** - Tests directs de la couche Outlook (`npm test`)
+- **`test-mcp.js`** - Tests via le bridge HTTP (`npm run test:bridge`)
 - **`validate-integration.js`** - Script de validation finale
 
 ## 🛡️ Sécurité & Performance
@@ -326,6 +365,11 @@ Microsoft Outlook (Windows)
 - ✅ **Zéro stockage** - Aucun token ou credential stocké
 - ✅ **Auto-recovery** - Redémarrage automatique en cas de crash
 - ✅ **Cache intelligent** - Optimisation des performances
+- ✅ **Pas d'injection** - Les paramètres passent en JSON sur stdin, jamais
+  dans la ligne de commande ni dans du code PowerShell interpolé
+- ✅ **Filtres délégués à Outlook** - `Items.Restrict` plutôt qu'une boucle
+  COM par message
+- ⏱️ **Coût d'un appel** - ~250 à 600 ms de démarrage PowerShell par opération
 
 ## 🚀 Pour aller plus loin
 
